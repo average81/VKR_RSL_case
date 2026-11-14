@@ -1,6 +1,8 @@
 db_path: processed_images.db
 duplicate_threshold: 0.6
 match_threshold: 0.6
-matcher: FLANN  # Доступные: BF, FLANN, SM
-feature_extractor: AKAZE # Доступные: SIFT, ORB, KAZE, AKAZE, DISK
-nfeatures: 25000
+matcher: SMADALAM  # Доступные: BF, FLANN, SM, SMADALAM
+feature_extractor: KORNIA_SIFT # Доступные: SIFT, ORB, KAZE, AKAZE, KORNIA_SIFT, DISK
+nfeatures: 1000
+kp_type: LAF    #KP_CV,LAF (тип используемых ключевых точек при сопоставлении)
+device: cuda #cuda,cpu

@@ -84,13 +84,18 @@ def main(input_folder, output_folder, logos_folder, config, save_metrics=False, 
     
     feature_extractor = config.get("feature_extractor", "KAZE")
     matcher_type = config.get("matcher", "BF")
-    nfeatures = config.get("nfeatures_stage2", 20000)
+    nfeatures = config.get("nfeatures", 20000)
     similarity_threshold = config.get("duplicate_threshold", 0.7)
     match_threshold = config.get("match_threshold", 0.75)
+    kp_type = config.get("kp_type", None)
+    device = config.get("device", "cpu")
+    quality_method = config.get("quality_method", "BRISQUE")
     
     # Инициализация процессора дубликатов
-    processor = DuplicatesProcessor(feature_extractor=feature_extractor, nfeatures=nfeatures, matcher_type=matcher_type)
-    
+    processor = DuplicatesProcessor(feature_extractor=feature_extractor, nfeatures=nfeatures, matcher_type=matcher_type,
+                                    quality_method=quality_method,kp_type=kp_type, device=device)
+    logging.info(f"Using {matcher_type} matcher and {feature_extractor} extractor with nfeatures={nfeatures}, "
+                f"kp_type={kp_type} and device={processor.feature_extractor.device}.")
     # Словарь для хранения счётчиков по каждой папке
     folder_counters = {}
     

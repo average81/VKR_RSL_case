@@ -1,6 +1,6 @@
 # processor/duplicates_processor.py
 
-from processor.feature_extractors import FeatureExtractorSIFT, FeatureExtractorORB, FeatureExtractorKAZE, FeatureExtractorAKAZE, FeatureExtractorDISK
+from processor.feature_extractors import FeatureExtractorSIFT, FeatureExtractorORB, FeatureExtractorKAZE, FeatureExtractorAKAZE, FeatureExtractorDISK, FeatureExtractorALIKE
 from processor.feature_extractors import FeatureExtractorKorniaSIFT
 from processor.feature_matchers import BFMatcher, FLANNmatcher,SymmetricMatcher,SymmetricAdalamMatcher
 from processor.quality_processor import QualityProcessor_brisque
@@ -8,7 +8,8 @@ from processor.quality_processor import QualityProcessor_brisque
 
 matchers = {"BF": BFMatcher, "FLANN": FLANNmatcher, "SM": SymmetricMatcher,"SMADALAM":SymmetricAdalamMatcher}
 extractors = {"SIFT": FeatureExtractorSIFT, "ORB": FeatureExtractorORB, "KAZE": FeatureExtractorKAZE,
-              "AKAZE": FeatureExtractorAKAZE,"DISK":FeatureExtractorDISK,"KORNIA_SIFT":FeatureExtractorKorniaSIFT}
+              "AKAZE": FeatureExtractorAKAZE,"DISK":FeatureExtractorDISK,"KORNIA_SIFT":FeatureExtractorKorniaSIFT,
+              "ALIKE":FeatureExtractorALIKE}
 quality_methods = {"BRISQUE": QualityProcessor_brisque}
 
 class DuplicatesProcessor:

@@ -74,7 +74,13 @@ class FeatureExtractorKorniaSIFT:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = "cpu"
-        self.sift = KF.SIFTFeature(num_features=nfeatures)
+
+        self.sift = KF.SIFTFeatureScaleSpace(
+            num_features=nfeatures,
+            descriptor_backend="pyramid",
+            rootsift=False,  # RootSIFT для лучшего matching
+            descriptor_layout="opencv"  # Если нужно совместить с LightGlue
+        ).to(self.device)
         self.nfeatures = nfeatures
         self.kp_type = kp_type
 
@@ -98,7 +104,15 @@ class FeatureExtractorKorniaSIFT:
         
         # Извлекаем признаки через kornia SIFT
         lafs, responses, descriptors = self.sift(img_tensor)
-        
+
+        # Фильтруем padding (нулевые LAF)
+        filled = KF.laf_is_filled(lafs)
+        lafs = lafs[filled]
+        responses = responses[filled]
+        descriptors = descriptors[filled]
+        lafs = lafs.unsqueeze(0)
+        responses = responses.unsqueeze(0)
+        descriptors = descriptors.unsqueeze(0)
         if self.kp_type == "KP_CV":
             # Конвертируем LAFs в OpenCV ключевые точки
             kps = KM.opencv_kpts_from_laf(lafs, 6.0, responses)
@@ -321,6 +335,90 @@ class FeatureExtractorAKAZE:
                 torch.cuda.empty_cache()
             
             return (lafs, resps), descs
+
+
+class FeatureExtractorALIKE:
+    """
+    Извлечение признаков ALIKE с использованием kornia.feature.ALIKED.
+    
+    ALIKE (ALigned KeyPoint detector and descriptor) — универсальный
+    детектор ключевых точек, сочетающий преимущества классических
+    и нейросетевых методов.
+    Источник: https://github.com/sense-x/ALIKED
+    
+    ALIKE: Aligned KeyPoint Detector and Descriptor. Zhihao Chen, Jianlong Yuan, Tiande Guo.
+    IEEE Transactions on Image Processing, 2023.
+    """
+    
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+        self.kp_type = kp_type
+        self.nfeatures = nfeatures
+        
+        if device == "cuda":
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = "cpu"
+        
+        # ALIKED принимает model_name, max_num_keypoints, detection_threshold, nms_radius
+        self.aliked = KF.ALIKED(
+            model_name='aliked-n16',
+            max_num_keypoints=nfeatures,
+            detection_threshold=0.2,
+            nms_radius=2
+        ).to(self.device)
+
+    def extract_features(self, image):
+        """
+        Извлекает ключевые точки и дескрипторы ALIKE.
+        
+        Параметры:
+        - image: numpy array (BGR или grayscale)
+        
+        Возвращает:
+        - kps: список cv2.KeyPoint (KP_CV) или (lafs, scores) tuple (LAF)
+        - descs: numpy array (KP_CV) или torch tensor (LAF)
+        """
+        if len(image.shape) == 3:
+            if image.shape[2] == 3:
+                rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+            else:
+                raise ValueError("Unexpected number of channels in input image")
+        else:
+            rgb_image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
+        
+        # Уменьшаем изображение до максимального размера 2500px
+        h, w = rgb_image.shape[:2]
+        max_size = 2000
+        if h > max_size or w > max_size:
+            scale = max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            rgb_image = cv2.resize(rgb_image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        
+        img_tensor = (K.image_to_tensor(rgb_image).float() / 255.0)[None, ...].to(self.device)
+        
+
+        
+        if self.kp_type == "KP_CV":
+            # Для KP_CV используем keypoints напрямую из features
+            # ALIKE возвращает список с одним элементом (batch) - ALIKEDFeatures объект
+            features_list = self.aliked(img_tensor)
+            features = features_list[0]
+            descriptors = features.descriptors  # [B, N, D] - дескрипторы
+            scores = features.keypoint_scores   # [B, N] - оценки ключевых точек
+            keypoints = features.keypoints  # [B, N, 2]
+            kps = []
+            for pt in keypoints:
+                kps.append(cv2.KeyPoint(x=float(pt[0]), y=float(pt[1]), size=1))
+            descs = descriptors.detach().cpu().numpy().astype(np.float32)
+        else:
+            # Для LAF формата используем forward_laf для получения LAFs
+            lafs, scores, descs = self.aliked.forward_laf(img_tensor)
+            kps = (lafs, scores)
+        
+        if self.device == "cuda":
+            torch.cuda.empty_cache()
+        
+        return kps, descs
 
 
 class FeatureExtractorDISK:

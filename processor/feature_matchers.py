@@ -7,6 +7,10 @@ from functools import partial
 import kornia
 from kornia.feature.adalam import AdalamFilter
 from kornia_moons import feature as KM
+import warnings
+
+# Подавляем предупреждение Adalam о копировании тензоров
+warnings.filterwarnings("ignore", message="To copy construct from a tensor")
 
 
 class BFMatcher:
@@ -17,7 +21,7 @@ class BFMatcher:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = torch.device("cpu")
-        if feature_extractor in ("SIFT", "KORNIA_SIFT", "KAZE", "AKAZE", "DISK"):
+        if feature_extractor in ("SIFT", "KORNIA_SIFT", "KAZE", "AKAZE", "DISK", "ALIKE"):
             params = dict(normType = cv2.NORM_L2)
         else:
             params = dict(normType = cv2.NORM_HAMMING, crossCheck=True)
@@ -38,7 +42,7 @@ class BFMatcher:
         good = []
         if features1.size >= 2 and features2.size >= 2:
 
-            if self.feature_extractor in ("SIFT", "KAZE", "AKAZE", "KORNIA_SIFT"):
+            if self.feature_extractor in ("SIFT", "KAZE", "AKAZE", "KORNIA_SIFT", "ALIKE"):
                 matches = self.bf.knnMatch(features1, features2, k=2)
             else:
                 matches = self.bf.match(features1, features2)
@@ -46,7 +50,7 @@ class BFMatcher:
             # Фильтрация признаков
 
             for match in matches:
-                if self.feature_extractor in ("SIFT", "KAZE", "AKAZE", "KORNIA_SIFT"):
+                if self.feature_extractor in ("SIFT", "KAZE", "AKAZE", "KORNIA_SIFT", "ALIKE"):
                     if len(match) == 2:
                         m, n = match
                         if m.distance < threshold * n.distance:
@@ -133,7 +137,7 @@ class SymmetricMatcher():
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = torch.device("cpu")
-        if feature_extractor  in ("SIFT", "KAZE", "AKAZE","KORNIA_SIFT"):
+        if feature_extractor  in ("SIFT", "KAZE", "AKAZE","KORNIA_SIFT", "DISK", "ALIKE"):
             self.calc_distance = self.euclidean_distance
         else:
             self.calc_distance = self.hamming_distance
@@ -200,7 +204,7 @@ class SymmetricMatcher():
                 else:
                     # Для дескрипторов вроде SIFT, ORB - считаем что это N векторов размерности D
                     # Определяем размерность D как 128 для SIFT, 32 для ORB, иначе 64
-                    if self.feature_extractor in( "SIFT","DISK", "KORNIA_SIFT"):
+                    if self.feature_extractor in( "SIFT","DISK", "KORNIA_SIFT", "ALIKE"):
                         D = 128
                     elif self.feature_extractor == "ORB":
                         D = 32
@@ -225,7 +229,7 @@ class SymmetricMatcher():
                 if desc2_np.size == 1:
                     desc2_np = desc2_np.reshape(-1, 1)
                 else:
-                    if self.feature_extractor in("SIFT", "KORNIA_SIFT"):
+                    if self.feature_extractor in("SIFT", "KORNIA_SIFT", "ALIKE"):
                         D = 128
                     elif self.feature_extractor == "ORB":
                         D = 32
@@ -365,7 +369,7 @@ class SymmetricAdalamMatcher():
                 else:
                     # Для дескрипторов вроде SIFT, ORB - считаем что это N векторов размерности D
                     # Определяем размерность D как 128 для SIFT, 32 для ORB, иначе 64
-                    if self.feature_extractor == "SIFT" or self.feature_extractor == "DISK":
+                    if self.feature_extractor in("SIFT", "DISK", "ALIKE"):
                         D = 128
                     elif self.feature_extractor == "ORB":
                         D = 32
@@ -390,7 +394,7 @@ class SymmetricAdalamMatcher():
                 if desc2_np.size == 1:
                     desc2_np = desc2_np.reshape(-1, 1)
                 else:
-                    if self.feature_extractor in("SIFT", "KORNIA_SIFT"):
+                    if self.feature_extractor in("SIFT", "KORNIA_SIFT", "ALIKE"):
                         D = 128
                     elif self.feature_extractor == "ORB":
                         D = 32
