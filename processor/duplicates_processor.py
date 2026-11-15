@@ -2,11 +2,11 @@
 
 from processor.feature_extractors import FeatureExtractorSIFT, FeatureExtractorORB, FeatureExtractorKAZE, FeatureExtractorAKAZE, FeatureExtractorDISK, FeatureExtractorALIKE
 from processor.feature_extractors import FeatureExtractorKorniaSIFT
-from processor.feature_matchers import BFMatcher, FLANNmatcher,SymmetricMatcher,SymmetricAdalamMatcher
+from processor.feature_matchers import BFMatcher, FLANNmatcher,SymmetricMatcher,SymmetricAdalamMatcher, FginnMatcher
 from processor.quality_processor import QualityProcessor_brisque
 
 
-matchers = {"BF": BFMatcher, "FLANN": FLANNmatcher, "SM": SymmetricMatcher,"SMADALAM":SymmetricAdalamMatcher}
+matchers = {"BF": BFMatcher, "FLANN": FLANNmatcher, "SM": SymmetricMatcher,"SMADALAM":SymmetricAdalamMatcher, "FGINN": FginnMatcher}
 extractors = {"SIFT": FeatureExtractorSIFT, "ORB": FeatureExtractorORB, "KAZE": FeatureExtractorKAZE,
               "AKAZE": FeatureExtractorAKAZE,"DISK":FeatureExtractorDISK,"KORNIA_SIFT":FeatureExtractorKorniaSIFT,
               "ALIKE":FeatureExtractorALIKE}

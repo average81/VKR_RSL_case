@@ -388,7 +388,10 @@ class FeatureExtractorALIKE:
         
         # Уменьшаем изображение до максимального размера 2500px
         h, w = rgb_image.shape[:2]
-        max_size = 2000
+        if self.device == "cuda":
+            max_size = 1100
+        else:
+            max_size = 2000
         if h > max_size or w > max_size:
             scale = max_size / max(h, w)
             new_w, new_h = int(w * scale), int(h * scale)

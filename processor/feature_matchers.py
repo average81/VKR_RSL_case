@@ -501,3 +501,142 @@ class SymmetricAdalamMatcher():
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
         return matchesMask, good_matches
+
+
+class FginnMatcher():
+    """
+    Matcher на основе first geometric inconsistency nearest neighbor.
+    
+    F-GINN (First Geometric Inconsistency Nearest Neighbor) — метод
+    сопоставления дескрипторов, который использует геометрическую
+    согласованность для фильтрации ложных матчей.
+    
+    Источник: MODS (Multi-Order Descriptors for Robust Feature Matching)
+    """
+    
+    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu",
+                 th=0.8, spatial_th=10.0, mutual=False):
+        self.feature_extractor = feature_extractor
+        self.kp_type = kp_type
+        self.th = th
+        self.spatial_th = spatial_th
+        self.mutual = mutual
+        
+        if device == "cuda":
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = torch.device("cpu")
+    
+    def match(self, kp1, desc1, kp2, desc2, hw1, hw2, threshold=None):
+        """
+        Выполняет сопоставление с использованием kornia.feature.match_fginn.
+        
+        Параметры:
+        - kp1, desc1: ключевые точки и дескрипторы первого изображения
+        - kp2, desc2: ключевые точки и дескрипторы второго изображения
+        - hw1, hw2: размеры изображений (height, width)
+        - threshold: override для th (если None, используется self.th)
+        
+        Возвращает:
+        - matchesMask: маска совпадений (None если мало матчей)
+        - good_matches: список хороших матчей
+        """
+        if threshold is None:
+            threshold = self.th
+        
+        if desc1 is None or desc2 is None or len(desc1) == 0 or len(desc2) == 0:
+            return None, []
+        
+        # Преобразуем дескрипторы в тензоры
+        if torch.is_tensor(desc1):
+            desc1_t = desc1.float()
+        else:
+            desc1_np = np.array(desc1)
+            if desc1_np.ndim == 1:
+                desc1_np = desc1_np.reshape(1, -1)
+            desc1_t = torch.from_numpy(desc1_np).float()
+        
+        if torch.is_tensor(desc2):
+            desc2_t = desc2.float()
+        else:
+            desc2_np = np.array(desc2)
+            if desc2_np.ndim == 1:
+                desc2_np = desc2_np.reshape(1, -1)
+            desc2_t = torch.from_numpy(desc2_np).float()
+        
+        # Перемещаем на GPU
+        desc1_t = desc1_t.to(self.device)
+        desc2_t = desc2_t.to(self.device)
+        
+        # match_fginn ожидает форму [B, D], убираем batch-размер если есть
+        if desc1_t.dim() == 3:
+            desc1_t = desc1_t.squeeze(0)
+        if desc2_t.dim() == 3:
+            desc2_t = desc2_t.squeeze(0)
+        
+        # Получаем LAFs
+        if self.kp_type == "LAF" and isinstance(kp1, tuple):
+            # kp1 - это (lafs, responses)
+            lafs1 = kp1[0]
+            lafs2 = kp2[0]
+            # Добавляем batch-размер если нужно
+            if lafs1.dim() == 3:
+                lafs1 = lafs1.unsqueeze(0)
+            if lafs2.dim() == 3:
+                lafs2 = lafs2.unsqueeze(0)
+        else:
+            # Создаём LAFs из ключевых точек
+            if self.feature_extractor in ("SIFT", "KORNIA_SIFT"):
+                lafs1 = KM.laf_from_opencv_SIFT_kpts(kp1, device=self.device)
+                lafs2 = KM.laf_from_opencv_SIFT_kpts(kp2, device=self.device)
+            elif self.feature_extractor == "ORB":
+                lafs1 = KM.laf_from_opencv_ORB_kpts(kp1, device=self.device)
+                lafs2 = KM.laf_from_opencv_ORB_kpts(kp2, device=self.device)
+            else:
+                lafs1 = KM.laf_from_opencv_kpts(kp1, mrSize=1.0, device=self.device)
+                lafs2 = KM.laf_from_opencv_kpts(kp2, mrSize=1.0, device=self.device)
+        
+        # match_fginn ожидает lafs формы [1, B, 2, 3]
+        # Убедимся что lafs имеют batch-размер
+        if lafs1.dim() == 3:
+            lafs1 = lafs1.unsqueeze(0)
+        if lafs2.dim() == 3:
+            lafs2 = lafs2.unsqueeze(0)
+        
+        # Вызываем match_fginn
+        try:
+            dists, indices = kornia.feature.match_fginn(
+                desc1_t, desc2_t, lafs1, lafs2,
+                th=threshold,
+                spatial_th=self.spatial_th,
+                mutual=self.mutual
+            )
+        except Exception as e:
+            print(f"F-GINN matching error: {e}")
+            return None, []
+        
+        # Формируем список совпадений
+        good_matches = []
+        if len(indices) > 0:
+            for id, (idx1, idx2) in enumerate(indices):
+                idx1, idx2 = int(idx1), int(idx2)
+                if 0 <= idx1 < len(desc1_t) and 0 <= idx2 < len(desc2_t):
+                    match = type('Match', (), {
+                        'queryIdx': idx1,
+                        'trainIdx': idx2,
+                        'distance': float(dists[id].item()) if len(dists) > id else 0.0
+                    })()
+                    good_matches.append(match)
+        
+        # Генерируем маску для RANSAC
+        matchesMask = None
+        if len(good_matches) > 5:
+            src_pts = lafs1[0][:,:,2]
+            dst_pts = lafs2[0][:,:,2]
+            src_pts = np.float32([src_pts.cpu().detach().numpy()[m.queryIdx] for m in good_matches]).reshape(-1, 1, 2)
+            dst_pts = np.float32([dst_pts.cpu().detach().numpy()[m.trainIdx] for m in good_matches]).reshape(-1, 1, 2)
+            M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
+            matchesMask = mask.ravel().tolist()
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+        return matchesMask, good_matches
