@@ -1,9 +1,6 @@
 import cv2
 import numpy as np
 import torch
-from multiprocessing import Pool, cpu_count
-import multiprocessing
-from functools import partial
 import kornia
 from kornia.feature.adalam import AdalamFilter
 from kornia_moons import feature as KM
@@ -11,6 +8,127 @@ import warnings
 
 # Подавляем предупреждение Adalam о копировании тензоров
 warnings.filterwarnings("ignore", message="To copy construct from a tensor")
+
+def calculate_keypoints_area_ratio_cv(kps, img_shape):
+    """
+    Рассчитывает отношение площади bounding rectangle ключевых точек
+    к площади всего изображения (в формате KP_CV).
+
+    Параметры:
+    - kps: список cv2.KeyPoint с атрибутами pt (x, y) и size (размер)
+    - img_shape: кортеж (height, width) или (height, width, channels)
+
+    Возвращает:
+    - float: отношение площади bounding rectangle к площади изображения
+      (0.0 если нет ключевых точек)
+    """
+    if not kps or len(kps) == 0:
+        return 0.0
+
+    # Получаем размеры изображения
+    h, w = img_shape[:2]
+
+    # Находим min/max координаты и максимальный размер ключевых точек
+    min_x = float('inf')
+    min_y = float('inf')
+    max_x = float('-inf')
+    max_y = float('-inf')
+    max_size = 0
+
+    for kp in kps:
+        x, y = kp.pt
+        size = kp.size
+
+        min_x = min(min_x, x - size / 2)
+        min_y = min(min_y, y - size / 2)
+        max_x = max(max_x, x + size / 2)
+        max_y = max(max_y, y + size / 2)
+        max_size = max(max_size, size)
+
+    # Ограничиваем координаты границами изображения
+    min_x = max(0, min_x)
+    min_y = max(0, min_y)
+    max_x = min(w, max_x)
+    max_y = min(h, max_y)
+
+    # Вычисляем площадь bounding rectangle
+    bbox_area = (max_x - min_x) * (max_y - min_y)
+    img_area = h * w
+
+    # Возвращаем отношение
+    return bbox_area / img_area if img_area > 0 else 0.0
+
+
+def calculate_keypoints_area_ratio_laf(lafs, responses=None, img_shape=None):
+    """
+    Рассчитывает отношение площади bounding rectangle ключевых точек
+    к площади всего изображения (в формате LAF).
+
+    Параметры:
+    - lafs: тензор LAF формы [B, N, 2, 3] или [N, 2, 3]
+    - responses: опционально тензор ответов формы [B, N] или [N]
+    - img_shape: опционально кортеж (height, width)
+
+    Возвращает:
+    - float: отношение площади bounding rectangle к площади изображения
+      (0.0 если нет ключевых точек)
+    """
+    if lafs is None or lafs.numel() == 0:
+        return 0.0
+
+    # Убираем batch-размер если есть
+    if lafs.dim() == 4:
+        lafs = lafs[0]
+
+    # Извлекаем координаты центров [N, 2]
+    centers = lafs[:, :, 2]  # [N, 2] - x, y
+
+    if centers.numel() == 0:
+        return 0.0
+
+    # Находим min/max координаты
+    min_x = centers[:, 0].min().item()
+    min_y = centers[:, 1].min().item()
+    max_x = centers[:, 0].max().item()
+    max_y = centers[:, 1].max().item()
+
+    # Если img_shape не передан, используем размеры из координат
+    if img_shape is None:
+        h = max_y - min_y
+        w = max_x - min_x
+    else:
+        h, w = img_shape[:2]
+
+    # Вычисляем площадь bounding rectangle
+    bbox_area = (max_x - min_x) * (max_y - min_y)
+    img_area = h * w
+
+    # Возвращаем отношение
+    return bbox_area / img_area if img_area > 0 else 0.0
+
+
+def calculate_keypoints_area_ratio(kps, img_shape, kp_type="KP_CV"):
+    """
+    Универсальная функция для расчета отношения площади bounding rectangle
+    ключевых точек к площади всего изображения.
+
+    Параметры:
+    - kps: ключевые точки в формате KP_CV (список cv2.KeyPoint) или LAF (кортеж (lafs, responses))
+    - img_shape: кортеж (height, width) или (height, width, channels)
+    - kp_type: "KP_CV" или "LAF"
+
+    Возвращает:
+    - float: отношение площади bounding rectangle к площади изображения
+      (0.0 если нет ключевых точек)
+    """
+    if kp_type == "KP_CV":
+        return calculate_keypoints_area_ratio_cv(kps, img_shape)
+    elif kp_type == "LAF":
+        lafs, responses = kps
+        return calculate_keypoints_area_ratio_laf(lafs, responses, img_shape)
+    else:
+        raise ValueError(f"Unknown kp_type: {kp_type}")
+
 
 
 class BFMatcher:
@@ -28,6 +146,8 @@ class BFMatcher:
         self.bf = cv2.BFMatcher(**params)
     
     def match(self, kp1, features1, kp2, features2, hw1, hw2, threshold=0.75):
+        # Сохраняем оригинальные kp для расчёта площади
+        kp1_original = kp1
         # Convert LAF format to OpenCV keypoints if needed
         if self.kp_type == "LAF":
             kp1 = kp1[0][0][:,:,2]
@@ -38,7 +158,7 @@ class BFMatcher:
         
         # Implement feature matching
         if features1 is None or features2 is None:
-            return None, []
+            return None, [], 0.0
         good = []
         if features1.size >= 2 and features2.size >= 2:
 
@@ -70,7 +190,32 @@ class BFMatcher:
                 dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
-        return matchesMask, good
+        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
+        area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
+        return matchesMask, good, area_ratio
+
+    def _calculate_area_ratio(self, kp1_original, good, hw1):
+        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        if not good or len(good) == 0:
+            return 0.0
+        if self.kp_type == "LAF":
+            # Для LAF собираем lafs по индексам из good
+            indices = [m.queryIdx for m in good]
+            lafs = kp1_original[0][0]
+            # Переносим на CPU до индексации, чтобы избежать CUDA-ошибок
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            if len(kp1_original) > 1:
+                # Убираем batch-размер (1, N) -> (N,) перед индексацией
+                resps_cpu = kp1_original[1].cpu().squeeze(0)
+                matched_resps = resps_cpu[torch.tensor(indices).long()]
+            else:
+                matched_resps = None
+            return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
+        else:
+            # Для KP_CV собираем ключевые точки по индексам из good
+            matched_kps = [kp1_original[m.queryIdx] for m in good]
+            return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
 
 class FLANNmatcher:
@@ -89,6 +234,8 @@ class FLANNmatcher:
         self.kp_type = kp_type
     
     def match(self, kp1, features1, kp2, features2, hw1, hw2, threshold=0.75):
+        # Сохраняем оригинальные kp для расчёта площади
+        kp1_original = kp1
         # Convert LAF format to OpenCV keypoints if needed
         if self.kp_type == "LAF":
             kp1 = kp1[0][0][:,:,2]
@@ -98,7 +245,7 @@ class FLANNmatcher:
             features2 = features2.detach().cpu().numpy().squeeze(0)
         # Implement feature matching
         if features1 is None or features2 is None:
-            return None, []
+            return None, [], 0.0
         # Implement feature matching
         good = []
         if features1.size >= 2 and features2.size >= 2:
@@ -123,7 +270,24 @@ class FLANNmatcher:
                 dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
-        return matchesMask, good
+        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
+        area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
+        return matchesMask, good, area_ratio
+
+    def _calculate_area_ratio(self, kp1_original, good, hw1):
+        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        if not good or len(good) == 0:
+            return 0.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            matched_resps = kp1_original[1].cpu().squeeze(0)[torch.tensor(indices).long()] if len(kp1_original) > 1 else None
+            return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good]
+            return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
 
 # Согласно  Пименов В.Ю., Метод поиска нечетких дубликатов
@@ -167,9 +331,12 @@ class SymmetricMatcher():
         Возвращает:
         - matchesMask: маска совпадений
         - good_matches: список хороших матчей
+        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
         """
+        # Сохраняем оригинальные kp для расчёта площади
+        kp1_original = kp1
         if desc1 is None or desc2 is None or len(desc1) == 0 or len(desc2) == 0:
-            return None, []
+            return None, [], 0.0
 
         # Преобразуем в KP_CV формат если нужно
         if self.kp_type == "LAF":
@@ -294,7 +461,7 @@ class SymmetricMatcher():
         
         # Генерируем маску для RANSAC
         matchesMask = None
-        if len(good_matches) > 5:
+        if len(good_matches) > 10:
             if torch.is_tensor(kp1) and torch.is_tensor(kp2):
                 src_pts = np.float32([kp1[m.queryIdx].cpu().detach().numpy() for m in good_matches]).reshape(-1, 1, 2)
                 dst_pts = np.float32([kp2[m.trainIdx].cpu().detach().numpy() for m in good_matches]).reshape(-1, 1, 2)
@@ -306,7 +473,24 @@ class SymmetricMatcher():
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
         
-        return matchesMask, good_matches
+        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
+        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, area_ratio
+
+    def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
+        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        if not good_matches or len(good_matches) == 0:
+            return 0.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            matched_resps = kp1_original[1].cpu().squeeze(0)[torch.tensor(indices).long()] if len(kp1_original) > 1 else None
+            return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
 
 class SymmetricAdalamMatcher():
@@ -327,7 +511,10 @@ class SymmetricAdalamMatcher():
         Возвращает:
         - matchesMask: маска совпадений
         - good_matches: список хороших матчей
+        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
         """
+        # Сохраняем оригинальные kp для расчёта площади
+        kp1_original = kp1
         adalam_config = kornia.feature.adalam.get_adalam_default_config()
         # adalam_config['orientation_difference_threshold'] = None
         # adalam_config['scale_rate_threshold'] = None
@@ -336,7 +523,7 @@ class SymmetricAdalamMatcher():
         adalam_config["ransac_iters"] = 256
 
         if desc1 is None or desc2 is None or len(desc1) == 0 or len(desc2) == 0:
-            return None, []
+            return None, [], 0.0
 
         # Преобразуем в KP_CV формат если нужно
         if self.kp_type == "LAF":
@@ -491,7 +678,7 @@ class SymmetricAdalamMatcher():
 
         # Генерируем маску для RANSAC
         matchesMask = None
-        if len(good_matches) > 5:
+        if len(good_matches) > 10:
             src_pts = lafs1[0][:,:,2]
             dst_pts = lafs2[0][:,:,2]
             src_pts = np.float32([src_pts.cpu().detach().numpy()[m.queryIdx] for m in good_matches]).reshape(-1, 1, 2)
@@ -500,7 +687,24 @@ class SymmetricAdalamMatcher():
             matchesMask = mask.ravel().tolist()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
-        return matchesMask, good_matches
+        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
+        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, area_ratio
+
+    def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
+        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        if not good_matches or len(good_matches) == 0:
+            return 0.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            matched_resps = kp1_original[1].cpu().squeeze(0)[torch.tensor(indices).long()] if len(kp1_original) > 1 else None
+            return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
 
 class FginnMatcher():
@@ -540,12 +744,15 @@ class FginnMatcher():
         Возвращает:
         - matchesMask: маска совпадений (None если мало матчей)
         - good_matches: список хороших матчей
+        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
         """
+        # Сохраняем оригинальные kp для расчёта площади
+        kp1_original = kp1
         if threshold is None:
             threshold = self.th
         
         if desc1 is None or desc2 is None or len(desc1) == 0 or len(desc2) == 0:
-            return None, []
+            return None, [], 0.0
         
         # Преобразуем дескрипторы в тензоры
         if torch.is_tensor(desc1):
@@ -630,7 +837,7 @@ class FginnMatcher():
         
         # Генерируем маску для RANSAC
         matchesMask = None
-        if len(good_matches) > 5:
+        if len(good_matches) > 10:
             src_pts = lafs1[0][:,:,2]
             dst_pts = lafs2[0][:,:,2]
             src_pts = np.float32([src_pts.cpu().detach().numpy()[m.queryIdx] for m in good_matches]).reshape(-1, 1, 2)
@@ -639,4 +846,21 @@ class FginnMatcher():
             matchesMask = mask.ravel().tolist()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
-        return matchesMask, good_matches
+        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
+        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, area_ratio
+
+    def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
+        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        if not good_matches or len(good_matches) == 0:
+            return 0.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            matched_resps = kp1_original[1].cpu().squeeze(0)[torch.tensor(indices).long()] if len(kp1_original) > 1 else None
+            return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            return calculate_keypoints_area_ratio_cv(matched_kps, hw1)

@@ -1,9 +1,10 @@
 db_path: processed_images.db
 duplicate_threshold: 0.7
-match_threshold: 0.9
-matcher: FGINN  # Доступные: BF, FLANN, SM, SMADALAM, FGINN
-feature_extractor: SIFT # Доступные: SIFT, ORB, KAZE, AKAZE, KORNIA_SIFT, DISK, ALIKE
+match_threshold: 0.75
+matcher: BF  # Доступные: BF, FLANN, SM, SMADALAM, FGINN
+feature_extractor: DISK # Доступные: SIFT, ORB, KAZE, AKAZE, KORNIA_SIFT, DISK, ALIKE
 quality_method: BRISQUE #BRISQUE
-nfeatures: 50000    #Ограничение числа извлекаемых признаков
-kp_type: KP_CV    #KP_CV,LAF (тип используемых ключевых точек при сопоставлении)
+#nfeatures: 40000    #Ограничение числа извлекаемых признаков
+kp_type: LAF    #KP_CV,LAF (тип используемых ключевых точек при сопоставлении)
 device: cuda #cuda,cpu
+match_area_weight: true  # Если true, умножает score сходства на относительную площадь совпадающих ключевых точек

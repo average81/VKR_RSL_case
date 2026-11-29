@@ -22,7 +22,9 @@ logger = logging.getLogger(__name__)
 default_config = {
 "db_path": "processed_images.db",
 "match_threshold": 0.75,
-"duplicate_threshold": 0.7}
+"duplicate_threshold": 0.7,
+"match_area_weight": False  # Если True, умножает score на относительную площадь совпадающих ключевых точек
+}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -142,7 +144,11 @@ if __name__ == "__main__":
         device = config["device"]
     else:
         device="cpu"
-    Dprocessor = DuplicatesProcessor(extractor,nfeatures,matcher,quality_method,kp_type,device)
+    if "match_area_weight" in config.keys():
+        match_area_weight = config["match_area_weight"]
+    else:
+        match_area_weight = False
+    Dprocessor = DuplicatesProcessor(extractor, nfeatures, matcher, quality_method, kp_type, device, match_area_weight)
     logger.info(f"Using {matcher} matcher and {extractor} extractor with nfeatures={nfeatures}, kp_type={kp_type} and device={Dprocessor.feature_extractor.device}.")
     logger.info(f"Using {quality_method} quality method and match_threshold={config['match_threshold']}.")
     duplicate_series_name = ''
@@ -241,11 +247,14 @@ if __name__ == "__main__":
         last_processed_image = input_images.loc[i, 'filename']
     end_time = time.time()
     logger.info(f"Processing time: {end_time - start_time} seconds.")
-    logger.info(f"Average time per image: {(end_time - start_time)/len(input_images)} seconds.")
+    if len(input_images)>0:
+        logger.info(f"Average time per image: {(end_time - start_time)/len(input_images)} seconds.")
     logger.info(f"Total compare time: {total_compare_time} seconds.")
-    logger.info(f"Average time per compare: {total_compare_time/len(input_images)} seconds.")
+    if len(input_images)>0:
+        logger.info(f"Average time per compare: {total_compare_time/len(input_images)} seconds.")
     logger.info(f"Total quality time: {total_quality_time} seconds.")
-    logger.info(f"Average time per quality check: {total_quality_time/num_duplicates} seconds.")
+    if num_duplicates > 0:
+        logger.info(f"Average time per quality check: {total_quality_time/num_duplicates} seconds.")
     if args.metrics:
         # Сохраняем метрики в файл
         metrics.to_csv(f"{args.output_dir}/metrics.csv", index=False)

@@ -74,7 +74,8 @@ class FeatureExtractorKorniaSIFT:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = "cpu"
-
+        if nfeatures is None:
+            nfeatures = 20000
         self.sift = KF.SIFTFeatureScaleSpace(
             num_features=nfeatures,
             descriptor_backend="pyramid",
@@ -241,7 +242,7 @@ class FeatureExtractorKAZE:
         if self.kp_type == "KP_CV":
             # OpenCV формат
             kp, des = self.kaze.detectAndCompute(grey, None)
-            if len(kp) > self.nfeatures:
+            if self.nfeatures is not None and len(kp) > self.nfeatures:
                 sorted_idx = sorted(range(len(kp)), key=lambda i: kp[i].response, reverse=True)[:self.nfeatures]
                 kp = [kp[i] for i in sorted_idx]
                 des = des[sorted_idx]
@@ -253,7 +254,7 @@ class FeatureExtractorKAZE:
             lafs, resps, descs = self.kornia_feature(img_tensor)
             
             # Фильтрация по nfeatures
-            if len(lafs[0]) > self.nfeatures:
+            if self.nfeatures is not None and len(lafs[0]) > self.nfeatures:
                 # Работаем с первым элементом batch
                 k = min(self.nfeatures, resps.size(1))
                 sorted_idx = torch.topk(resps[0].view(-1), k=k, dim=0, largest=True).indices
@@ -310,7 +311,7 @@ class FeatureExtractorAKAZE:
         if self.kp_type == "KP_CV":
             # OpenCV формат
             kp, des = self.akaze.detectAndCompute(grey, None)
-            if len(kp) > self.nfeatures:
+            if self.nfeatures is not None and len(kp) > self.nfeatures:
                 sorted_idx = sorted(range(len(kp)), key=lambda i: kp[i].response, reverse=True)[:self.nfeatures]
                 kp = [kp[i] for i in sorted_idx]
                 des = des[sorted_idx]
@@ -322,7 +323,7 @@ class FeatureExtractorAKAZE:
             lafs, resps, descs = self.kornia_feature(img_tensor)
             
             # Фильтрация по nfeatures
-            if len(lafs[0]) > self.nfeatures:
+            if self.nfeatures is not None and len(lafs[0]) > self.nfeatures:
                 # Работаем с первым элементом batch
                 k = min(self.nfeatures, resps.size(1))
                 sorted_idx = torch.topk(resps[0].view(-1), k=k, dim=0, largest=True).indices
@@ -358,7 +359,8 @@ class FeatureExtractorALIKE:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = "cpu"
-        
+        if nfeatures is None:
+            self.nfeatures = 20000
         # ALIKED принимает model_name, max_num_keypoints, detection_threshold, nms_radius
         self.aliked = KF.ALIKED(
             model_name='aliked-n16',

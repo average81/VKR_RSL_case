@@ -14,7 +14,7 @@ quality_methods = {"BRISQUE": QualityProcessor_brisque}
 
 class DuplicatesProcessor:
     def __init__(self, feature_extractor="SIFT",nfeatures = 20000, matcher_type="BF", quality_method = "BRISQUE",
-                 kp_type = "KP_CV",device = "cpu"):
+                 kp_type = "KP_CV",device = "cpu", match_area_weight=False):
         if feature_extractor not in extractors:
             feature_extractor="SIFT"
             self.feature_extractor = FeatureExtractorSIFT(nfeatures=nfeatures, kp_type = kp_type, device = device)
@@ -22,6 +22,8 @@ class DuplicatesProcessor:
            self.feature_extractor = extractors[feature_extractor](nfeatures=nfeatures, kp_type = kp_type, device = device)
         self.kp_type = kp_type
         self.device = device
+        self.match_area_weight = match_area_weight
+        self.last_area_ratio = 1.0
         if matcher_type not in matchers:
             self.matcher = BFMatcher(feature_extractor, kp_type=kp_type)
         else:
@@ -51,10 +53,15 @@ class DuplicatesProcessor:
             print("Error: One or more feature sets are None")
             return 0.0
             
-        matches, good = self.matcher.match(kp1, features1, kp2, features2, hw1, hw2, threshold)
+        matches, good, area_ratio = self.matcher.match(kp1, features1, kp2, features2, hw1, hw2, threshold)
+        self.last_area_ratio = area_ratio
 
         if matches is not None and len(matches) > 5:
-            return sum(matches) / len(matches)
+            score = sum(matches) / len(matches)
+            # Домножаем score на относительную площадь совпадающих ключевых точек
+            if self.match_area_weight:
+                score = score * area_ratio
+            return score
         return 0.0
         
     def compare(self, img1, img2, threshold=0.75):
