@@ -130,11 +130,90 @@ def calculate_keypoints_area_ratio(kps, img_shape, kp_type="KP_CV"):
         raise ValueError(f"Unknown kp_type: {kp_type}")
 
 
+def calculate_spatial_match_weight(kp_matched, total_kp_count, img_shape, grid_size=10, kp_type="KP_CV"):
+    """
+    Вычисляет коэффициент поправки сходства на основе пространственного распределения
+    совпавших ключевых точек с использованием сетки и коэффициента вариации.
+
+    Алгоритм:
+    1. Разбиваем изображение на сетку G×G
+    2. Считаем количество совпавших точек в каждой ячейке
+    3. Вычисляем коэффициент вариации CV = std(counts) / mean(counts)
+    4. weight = 1.0 / (1.0 + CV)
+       - CV ≈ 0 (равномерное распределение) → weight ≈ 1.0
+       - CV высокий (кластеризация) → weight → 0
+
+    Нормализация по total_kp_count учитывает, что при малом числе ключевых точек
+    даже небольшое число совпадений может составлять значительную долю.
+
+    Параметры:
+    - kp_matched: совпавшие ключевые точки первого изображения
+      - KP_CV: список cv2.KeyPoint с атрибутами pt (x, y)
+      - LAF: тензор координат центров формы [N, 2] или [1, N, 2]
+    - total_kp_count: общее число ключевых точек на изображении
+    - img_shape: кортеж (height, width)
+    - grid_size: размер сетки (по умолчанию 10 — сетка 10×10)
+    - kp_type: "KP_CV" или "LAF"
+
+    Возвращает:
+    - float: коэффициент поправки ∈ [0, 1]
+      - 1.0 = равномерное распределение совпадений (высокая достоверность)
+      - 0.0 = кластеризация совпадений (низкая достоверность)
+    """
+    if total_kp_count == 0 or len(kp_matched) == 0:
+        return 1.0
+
+    h, w = img_shape[:2]
+    if h == 0 or w == 0:
+        return 1.0
+
+    # Извлекаем координаты совпавших точек
+    if kp_type == "LAF":
+        # Убираем batch-размер если есть
+        if kp_matched.dim() == 3:
+            centers = kp_matched[0]  # [N, 2]
+        else:
+            centers = kp_matched  # [N, 2]
+        xs = centers[:, 0].cpu().numpy()
+        ys = centers[:, 1].cpu().numpy()
+    else:
+        # KP_CV: список cv2.KeyPoint
+        xs = np.array([kp.pt[0] for kp in kp_matched])
+        ys = np.array([kp.pt[1] for kp in kp_matched])
+
+    n_matched = len(xs)
+    if n_matched == 0:
+        return 1.0
+
+    # Нормализуем координаты в [0, grid_size)
+    grid_x = np.minimum((xs / w) * grid_size, grid_size - 1).astype(int)
+    grid_y = np.minimum((ys / h) * grid_size, grid_size - 1).astype(int)
+
+    # Считаем точки в каждой ячейке сетки
+    grid_counts = np.zeros(grid_size * grid_size, dtype=np.float64)
+    for gx, gy in zip(grid_x, grid_y):
+        grid_counts[gy * grid_size + gx] += 1.0
+
+    # Коэффициент вариации
+    mean_count = np.mean(grid_counts)
+    std_count = np.std(grid_counts)
+
+    if mean_count == 0:
+        return 1.0
+
+    cv = std_count / mean_count
+
+    # weight = 1.0 / (1.0 + CV)
+    weight = 1.0 / (1.0 + cv)
+
+    return float(weight)
+
 
 class BFMatcher:
-    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu"):
+    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu", match_area_weight=None):
         self.feature_extractor = feature_extractor
         self.kp_type = kp_type
+        self.match_area_weight = match_area_weight
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -190,36 +269,51 @@ class BFMatcher:
                 dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
-        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
-        area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
-        return matchesMask, good, area_ratio
+        # Вычисляем пространственный вес и/или area ratio
+        area_ratio = 0.0
+        spatial_weight = 1.0
+        if self.match_area_weight == "area":
+            area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
+            spatial_weight = area_ratio
+        elif self.match_area_weight == "heatmap":
+            spatial_weight = self._calculate_spatial_weight(kp1_original, good, hw1)
+        return matchesMask, good, spatial_weight
 
     def _calculate_area_ratio(self, kp1_original, good, hw1):
-        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        """Вычисляет относительную площадь bounding rectangle ключевых точек, имеющих пары."""
         if not good or len(good) == 0:
             return 0.0
         if self.kp_type == "LAF":
-            # Для LAF собираем lafs по индексам из good
             indices = [m.queryIdx for m in good]
             lafs = kp1_original[0][0]
-            # Переносим на CPU до индексации, чтобы избежать CUDA-ошибок
             lafs_cpu = lafs.cpu()
             matched_lafs = lafs_cpu[torch.tensor(indices).long()]
-            if len(kp1_original) > 1:
-                # Убираем batch-размер (1, N) -> (N,) перед индексацией
-                resps_cpu = kp1_original[1].cpu().squeeze(0)
-                matched_resps = resps_cpu[torch.tensor(indices).long()]
-            else:
-                matched_resps = None
+            matched_resps = kp1_original[1].cpu().squeeze(0)[torch.tensor(indices).long()] if len(kp1_original) > 1 else None
             return calculate_keypoints_area_ratio_laf(matched_lafs, matched_resps, hw1)
         else:
-            # Для KP_CV собираем ключевые точки по индексам из good
             matched_kps = [kp1_original[m.queryIdx] for m in good]
             return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
+    def _calculate_spatial_weight(self, kp1_original, good, hw1):
+        """Вычисляет пространственный вес на основе коэффициента вариации распределения."""
+        if not good or len(good) == 0:
+            return 1.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            total_kp_count = lafs.shape[1] if lafs.dim() == 3 else lafs.shape[0]
+            return calculate_spatial_match_weight(matched_lafs, total_kp_count, hw1, kp_type="LAF")
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good]
+            total_kp_count = len(kp1_original) if kp1_original else 0
+            return calculate_spatial_match_weight(matched_kps, total_kp_count, hw1, kp_type="KP_CV")
+
 
 class FLANNmatcher:
-    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu"):
+    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu", match_area_weight=None):
+        self.match_area_weight = match_area_weight
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -270,12 +364,18 @@ class FLANNmatcher:
                 dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
-        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
-        area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
-        return matchesMask, good, area_ratio
+        # Вычисляем пространственный вес и/или area ratio
+        area_ratio = 0.0
+        spatial_weight = 1.0
+        if self.match_area_weight == "area":
+            area_ratio = self._calculate_area_ratio(kp1_original, good, hw1)
+            spatial_weight = area_ratio
+        elif self.match_area_weight == "heatmap":
+            spatial_weight = self._calculate_spatial_weight(kp1_original, good, hw1)
+        return matchesMask, good, spatial_weight
 
     def _calculate_area_ratio(self, kp1_original, good, hw1):
-        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        """Вычисляет относительную площадь bounding rectangle ключевых точек, имеющих пары."""
         if not good or len(good) == 0:
             return 0.0
         if self.kp_type == "LAF":
@@ -289,14 +389,31 @@ class FLANNmatcher:
             matched_kps = [kp1_original[m.queryIdx] for m in good]
             return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
+    def _calculate_spatial_weight(self, kp1_original, good, hw1):
+        """Вычисляет пространственный вес на основе коэффициента вариации распределения."""
+        if not good or len(good) == 0:
+            return 1.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            total_kp_count = lafs.shape[1] if lafs.dim() == 3 else lafs.shape[0]
+            return calculate_spatial_match_weight(matched_lafs, total_kp_count, hw1, kp_type="LAF")
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good]
+            total_kp_count = len(kp1_original) if kp1_original else 0
+            return calculate_spatial_match_weight(matched_kps, total_kp_count, hw1, kp_type="KP_CV")
+
 
 # Согласно  Пименов В.Ю., Метод поиска нечетких дубликатов
 # изображений на основе выявления
 # точечных особенностей, 2008
 class SymmetricMatcher():
-    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu"):
+    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu", match_area_weight=None):
         self.feature_extractor = feature_extractor
         self.kp_type = kp_type
+        self.match_area_weight = match_area_weight
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -331,9 +448,9 @@ class SymmetricMatcher():
         Возвращает:
         - matchesMask: маска совпадений
         - good_matches: список хороших матчей
-        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
+        - spatial_weight: пространственный вес совпадений
         """
-        # Сохраняем оригинальные kp для расчёта площади
+        # Сохраняем оригинальные kp для расчёта
         kp1_original = kp1
         if desc1 is None or desc2 is None or len(desc1) == 0 or len(desc2) == 0:
             return None, [], 0.0
@@ -427,13 +544,13 @@ class SymmetricMatcher():
             # Проверяем результат согласно документации
             # match_smnn возвращает кортеж (distances, indices)
             if not isinstance(matches, tuple) or len(matches) != 2:
-                return None, []
+                return None, [], 0
                 
             distances, indices = matches
             
             # Проверяем, что indices имеет форму (B3, 2)
             if not torch.is_tensor(indices) or indices.ndim != 2 or indices.shape[1] != 2:
-                return None, []
+                return None, [], 0
                 
             # Перемещаем индексы обратно на CPU и преобразуем в numpy массив
             matches_indices = indices.cpu().numpy()
@@ -444,7 +561,7 @@ class SymmetricMatcher():
                 torch.cuda.empty_cache()
         except Exception as e:
             print(f"Kornia matching error: {e}")
-            return None, []
+            return None, [], 0
         
         # Формируем список совпадений в формате OpenCV
         good_matches = []
@@ -473,12 +590,18 @@ class SymmetricMatcher():
             M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
             matchesMask = mask.ravel().tolist()
         
-        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
-        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
-        return matchesMask, good_matches, area_ratio
+        # Вычисляем пространственный вес и/или area ratio
+        area_ratio = 0.0
+        spatial_weight = 1.0
+        if self.match_area_weight == "area":
+            area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+            spatial_weight = area_ratio
+        elif self.match_area_weight == "heatmap":
+            spatial_weight = self._calculate_spatial_weight(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, spatial_weight
 
     def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
-        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        """Вычисляет относительную площадь bounding rectangle ключевых точек, имеющих пары."""
         if not good_matches or len(good_matches) == 0:
             return 0.0
         if self.kp_type == "LAF":
@@ -492,11 +615,28 @@ class SymmetricMatcher():
             matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
             return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
 
+    def _calculate_spatial_weight(self, kp1_original, good_matches, hw1):
+        """Вычисляет пространственный вес на основе коэффициента вариации распределения."""
+        if not good_matches or len(good_matches) == 0:
+            return 1.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            total_kp_count = lafs.shape[1] if lafs.dim() == 3 else lafs.shape[0]
+            return calculate_spatial_match_weight(matched_lafs, total_kp_count, hw1, kp_type="LAF")
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            total_kp_count = len(kp1_original) if kp1_original else 0
+            return calculate_spatial_match_weight(matched_kps, total_kp_count, hw1, kp_type="KP_CV")
+
 
 class SymmetricAdalamMatcher():
-    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu"):
+    def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu", match_area_weight=None):
         self.feature_extractor = feature_extractor
         self.kp_type = kp_type
+        self.match_area_weight = match_area_weight
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -511,9 +651,9 @@ class SymmetricAdalamMatcher():
         Возвращает:
         - matchesMask: маска совпадений
         - good_matches: список хороших матчей
-        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
+        - spatial_weight: пространственный вес совпадений
         """
-        # Сохраняем оригинальные kp для расчёта площади
+        # Сохраняем оригинальные kp для расчёта
         kp1_original = kp1
         adalam_config = kornia.feature.adalam.get_adalam_default_config()
         # adalam_config['orientation_difference_threshold'] = None
@@ -644,13 +784,13 @@ class SymmetricAdalamMatcher():
             # Проверяем результат согласно документации
             # match_adalam возвращает кортеж (distances, indices)
             if not isinstance(matches, tuple) or len(matches) != 2:
-                return None, []
+                return None, [], 0
 
             distances, indices = matches
 
             # Проверяем, что indices имеет форму (B3, 2)
             if not torch.is_tensor(indices) or indices.ndim != 2 or indices.shape[1] != 2:
-                return None, []
+                return None, [], 0
 
             # Перемещаем индексы обратно на CPU и преобразуем в numpy массив
             matches_indices = indices.cpu().numpy()
@@ -661,7 +801,7 @@ class SymmetricAdalamMatcher():
                 torch.cuda.empty_cache()
         except Exception as e:
             print(f"Kornia matching error: {e}")
-            return None, []
+            return None, [], 0
 
         # Формируем список совпадений в формате OpenCV
         good_matches = []
@@ -687,12 +827,18 @@ class SymmetricAdalamMatcher():
             matchesMask = mask.ravel().tolist()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
-        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
-        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
-        return matchesMask, good_matches, area_ratio
+        # Вычисляем пространственный вес и/или area ratio
+        area_ratio = 0.0
+        spatial_weight = 1.0
+        if self.match_area_weight == "area":
+            area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+            spatial_weight = area_ratio
+        elif self.match_area_weight == "heatmap":
+            spatial_weight = self._calculate_spatial_weight(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, spatial_weight
 
     def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
-        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        """Вычисляет относительную площадь bounding rectangle ключевых точек, имеющих пары."""
         if not good_matches or len(good_matches) == 0:
             return 0.0
         if self.kp_type == "LAF":
@@ -705,6 +851,22 @@ class SymmetricAdalamMatcher():
         else:
             matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
             return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
+
+    def _calculate_spatial_weight(self, kp1_original, good_matches, hw1):
+        """Вычисляет пространственный вес на основе коэффициента вариации распределения."""
+        if not good_matches or len(good_matches) == 0:
+            return 1.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            total_kp_count = lafs.shape[1] if lafs.dim() == 3 else lafs.shape[0]
+            return calculate_spatial_match_weight(matched_lafs, total_kp_count, hw1, kp_type="LAF")
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            total_kp_count = len(kp1_original) if kp1_original else 0
+            return calculate_spatial_match_weight(matched_kps, total_kp_count, hw1, kp_type="KP_CV")
 
 
 class FginnMatcher():
@@ -719,9 +881,10 @@ class FginnMatcher():
     """
     
     def __init__(self, feature_extractor="SIFT", kp_type="KP_CV", device="cpu",
-                 th=0.8, spatial_th=10.0, mutual=False):
+                 th=0.8, spatial_th=10.0, mutual=False, match_area_weight=None):
         self.feature_extractor = feature_extractor
         self.kp_type = kp_type
+        self.match_area_weight = match_area_weight
         self.th = th
         self.spatial_th = spatial_th
         self.mutual = mutual
@@ -744,9 +907,9 @@ class FginnMatcher():
         Возвращает:
         - matchesMask: маска совпадений (None если мало матчей)
         - good_matches: список хороших матчей
-        - area_ratio: относительная площадь ключевых точек первого изображения, имеющих пары
+        - spatial_weight: пространственный вес совпадений
         """
-        # Сохраняем оригинальные kp для расчёта площади
+        # Сохраняем оригинальные kp для расчёта
         kp1_original = kp1
         if threshold is None:
             threshold = self.th
@@ -820,7 +983,7 @@ class FginnMatcher():
             )
         except Exception as e:
             print(f"F-GINN matching error: {e}")
-            return None, []
+            return None, [], 0.0
         
         # Формируем список совпадений
         good_matches = []
@@ -846,12 +1009,18 @@ class FginnMatcher():
             matchesMask = mask.ravel().tolist()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
-        # Вычисляем относительную площадь ключевых точек первого изображения, имеющих пары
-        area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
-        return matchesMask, good_matches, area_ratio
+        # Вычисляем пространственный вес и/или area ratio
+        area_ratio = 0.0
+        spatial_weight = 1.0
+        if self.match_area_weight == "area":
+            area_ratio = self._calculate_area_ratio(kp1_original, good_matches, hw1)
+            spatial_weight = area_ratio
+        elif self.match_area_weight == "heatmap":
+            spatial_weight = self._calculate_spatial_weight(kp1_original, good_matches, hw1)
+        return matchesMask, good_matches, spatial_weight
 
     def _calculate_area_ratio(self, kp1_original, good_matches, hw1):
-        """Вычисляет относительную площадь ключевых точек первого изображения, имеющих пары."""
+        """Вычисляет относительную площадь bounding rectangle ключевых точек, имеющих пары."""
         if not good_matches or len(good_matches) == 0:
             return 0.0
         if self.kp_type == "LAF":
@@ -864,3 +1033,19 @@ class FginnMatcher():
         else:
             matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
             return calculate_keypoints_area_ratio_cv(matched_kps, hw1)
+
+    def _calculate_spatial_weight(self, kp1_original, good_matches, hw1):
+        """Вычисляет пространственный вес на основе коэффициента вариации распределения."""
+        if not good_matches or len(good_matches) == 0:
+            return 1.0
+        if self.kp_type == "LAF":
+            indices = [m.queryIdx for m in good_matches]
+            lafs = kp1_original[0][0]
+            lafs_cpu = lafs.cpu()
+            matched_lafs = lafs_cpu[torch.tensor(indices).long()]
+            total_kp_count = lafs.shape[1] if lafs.dim() == 3 else lafs.shape[0]
+            return calculate_spatial_match_weight(matched_lafs, total_kp_count, hw1, kp_type="LAF")
+        else:
+            matched_kps = [kp1_original[m.queryIdx] for m in good_matches]
+            total_kp_count = len(kp1_original) if kp1_original else 0
+            return calculate_spatial_match_weight(matched_kps, total_kp_count, hw1, kp_type="KP_CV")

@@ -25,9 +25,9 @@ class DuplicatesProcessor:
         self.match_area_weight = match_area_weight
         self.last_area_ratio = 1.0
         if matcher_type not in matchers:
-            self.matcher = BFMatcher(feature_extractor, kp_type=kp_type)
+            self.matcher = BFMatcher(feature_extractor, kp_type=kp_type, match_area_weight=match_area_weight)
         else:
-            self.matcher = matchers[matcher_type](feature_extractor, kp_type=kp_type, device=device)
+            self.matcher = matchers[matcher_type](feature_extractor, kp_type=kp_type, device=device, match_area_weight=match_area_weight)
         self.last_kp = None
         self.last_features = None
         self.nfeatures = nfeatures
@@ -53,14 +53,14 @@ class DuplicatesProcessor:
             print("Error: One or more feature sets are None")
             return 0.0
             
-        matches, good, area_ratio = self.matcher.match(kp1, features1, kp2, features2, hw1, hw2, threshold)
-        self.last_area_ratio = area_ratio
+        matches, good, spatial_weight = self.matcher.match(kp1, features1, kp2, features2, hw1, hw2, threshold)
+        self.last_area_ratio = spatial_weight
 
         if matches is not None and len(matches) > 5:
             score = sum(matches) / len(matches)
-            # Домножаем score на относительную площадь совпадающих ключевых точек
+            # Домножаем score на пространственный вес
             if self.match_area_weight:
-                score = score * area_ratio
+                score = score * spatial_weight
             return score
         return 0.0
         

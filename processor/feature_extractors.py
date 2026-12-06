@@ -23,6 +23,9 @@ class FeatureExtractorSIFT:
         else:
             self.device = "cpu"
         
+        if nfeatures is None:
+            nfeatures = 0  # 0 = без ограничения (все ключевые точки)
+        
         self.sift = cv2.SIFT_create(nfeatures=nfeatures)
         
         # Для LAF режима создаём локальный фич экстрактор через kornia обёртку

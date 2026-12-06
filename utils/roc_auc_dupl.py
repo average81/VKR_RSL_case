@@ -23,6 +23,7 @@ if __name__ == '__main__':
     print(f"Threshold difference: {max_th - min_th}")
     print(f'tpmean: {tpmean}, fpmean: {fpmean}')
     print(f'tpmean - fpmean: {tpmean - fpmean}')
+    print(f'max_th / min_th: {max_th / min_th}')
     print(f'Optimal threshold: {optimal_threshold}')
     
     draw_clusters_bar_chart(df, optimal_threshold)

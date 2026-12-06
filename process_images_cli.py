@@ -23,7 +23,7 @@ default_config = {
 "db_path": "processed_images.db",
 "match_threshold": 0.75,
 "duplicate_threshold": 0.7,
-"match_area_weight": False  # Если True, умножает score на относительную площадь совпадающих ключевых точек
+"match_area_weight": None  # None/False - без поправки, "area" - по площади bounding box, "heatmap" - по пространственному распределению (CV)
 }
 
 if __name__ == "__main__":
