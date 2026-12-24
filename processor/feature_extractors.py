@@ -14,9 +14,10 @@ class FeatureExtractorSIFT:
     дескриптор. Для LAF режима используется kornia обёртка OpenCVFeatureKornia.
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         self.kp_type = kp_type
         self.nfeatures = nfeatures
+        self.max_size = max_size  # Максимальный размер по длинной стороне (None = без изменения)
         
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -32,6 +33,17 @@ class FeatureExtractorSIFT:
         if kp_type == "LAF":
             self.kornia_feature = KM.OpenCVFeatureKornia(self.sift)
     
+    def _maybe_resize(self, image):
+        """Изменяет размер изображения, если max_size задан."""
+        if self.max_size is None:
+            return image
+        h, w = image.shape[:2]
+        if h > self.max_size or w > self.max_size:
+            scale = self.max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        return image
+
     def extract_features(self, image):
         """
         Извлекает ключевые точки и дескрипторы SIFT.
@@ -47,6 +59,8 @@ class FeatureExtractorSIFT:
             grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             grey = image
+        
+        grey = self._maybe_resize(grey)
         
         if self.kp_type == "KP_CV":
             # OpenCV формат
@@ -72,7 +86,7 @@ class FeatureExtractorKorniaSIFT:
     дескриптор. Kornia реализует его через GPU-оптимизированный пайплайн.
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -87,6 +101,18 @@ class FeatureExtractorKorniaSIFT:
         ).to(self.device)
         self.nfeatures = nfeatures
         self.kp_type = kp_type
+        self.max_size = max_size  # Максимальный размер по длинной стороне (None = без изменения)
+
+    def _maybe_resize(self, image):
+        """Изменяет размер изображения, если max_size задан."""
+        if self.max_size is None:
+            return image
+        h, w = image.shape[:2]
+        if h > self.max_size or w > self.max_size:
+            scale = self.max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        return image
 
     def extract_features(self, image):
         """
@@ -103,6 +129,8 @@ class FeatureExtractorKorniaSIFT:
             gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             gray_image = image
+        
+        gray_image = self._maybe_resize(gray_image)
         
         img_tensor = (K.image_to_tensor(gray_image).float() / 255.0)[None, ...].to(self.device)
         
@@ -139,9 +167,10 @@ class FeatureExtractorORB:
     ORB (Oriented FAST and Rotated BRIEF) — быстрый бинарный дескриптор.
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         self.kp_type = kp_type
         self.nfeatures = nfeatures
+        self.max_size = max_size  # Максимальный размер по длинной стороне (None = без изменения)
         
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -164,6 +193,17 @@ class FeatureExtractorORB:
         if kp_type == "LAF":
             self.kornia_feature = KM.OpenCVFeatureKornia(self.orb)
     
+    def _maybe_resize(self, image):
+        """Изменяет размер изображения, если max_size задан."""
+        if self.max_size is None:
+            return image
+        h, w = image.shape[:2]
+        if h > self.max_size or w > self.max_size:
+            scale = self.max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        return image
+
     def extract_features(self, image):
         """
         Извлекает ключевые точки и дескрипторы ORB.
@@ -179,6 +219,8 @@ class FeatureExtractorORB:
             grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             grey = image
+        
+        grey = self._maybe_resize(grey)
         
         if self.kp_type == "KP_CV":
             # OpenCV формат
@@ -211,9 +253,10 @@ class FeatureExtractorKAZE:
     освещённости и масштаба.
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         self.kp_type = kp_type
         self.nfeatures = nfeatures
+        self.max_size = max_size  # Максимальный размер по длинной стороне (None = без изменения)
         
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -226,6 +269,17 @@ class FeatureExtractorKAZE:
         if kp_type == "LAF":
             self.kornia_feature = KM.OpenCVFeatureKornia(self.kaze)
     
+    def _maybe_resize(self, image):
+        """Изменяет размер изображения, если max_size задан."""
+        if self.max_size is None:
+            return image
+        h, w = image.shape[:2]
+        if h > self.max_size or w > self.max_size:
+            scale = self.max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        return image
+
     def extract_features(self, image):
         """
         Извлекает ключевые точки и дескрипторы KAZE.
@@ -241,6 +295,8 @@ class FeatureExtractorKAZE:
             grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             grey = image
+        
+        grey = self._maybe_resize(grey)
         
         if self.kp_type == "KP_CV":
             # OpenCV формат
@@ -280,9 +336,10 @@ class FeatureExtractorAKAZE:
     и бинарные дескрипторы (по умолчанию).
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         self.kp_type = kp_type
         self.nfeatures = nfeatures
+        self.max_size = max_size  # Максимальный размер по длинной стороне (None = без изменения)
         
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -295,6 +352,17 @@ class FeatureExtractorAKAZE:
         if kp_type == "LAF":
             self.kornia_feature = KM.OpenCVFeatureKornia(self.akaze)
     
+    def _maybe_resize(self, image):
+        """Изменяет размер изображения, если max_size задан."""
+        if self.max_size is None:
+            return image
+        h, w = image.shape[:2]
+        if h > self.max_size or w > self.max_size:
+            scale = self.max_size / max(h, w)
+            new_w, new_h = int(w * scale), int(h * scale)
+            return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        return image
+
     def extract_features(self, image):
         """
         Извлекает ключевые точки и дескрипторы AKAZE.
@@ -310,6 +378,8 @@ class FeatureExtractorAKAZE:
             grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             grey = image
+        
+        grey = self._maybe_resize(grey)
         
         if self.kp_type == "KP_CV":
             # OpenCV формат
@@ -354,7 +424,7 @@ class FeatureExtractorALIKE:
     IEEE Transactions on Image Processing, 2023.
     """
     
-    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=20000, kp_type="KP_CV", device="cpu", max_size=None):
         self.kp_type = kp_type
         self.nfeatures = nfeatures
         
@@ -371,6 +441,11 @@ class FeatureExtractorALIKE:
             detection_threshold=0.2,
             nms_radius=2
         ).to(self.device)
+        # max_size для ALIKE: GPU — 1100, CPU — 2000 (ограничение по ОЗУ)
+        if max_size is None:
+            self.max_size = 1100 if device == "cuda" else 2000
+        else:
+            self.max_size = max_size
 
     def extract_features(self, image):
         """
@@ -391,16 +466,13 @@ class FeatureExtractorALIKE:
         else:
             rgb_image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
         
-        # Уменьшаем изображение до максимального размера 2500px
-        h, w = rgb_image.shape[:2]
-        if self.device == "cuda":
-            max_size = 1100
-        else:
-            max_size = 2000
-        if h > max_size or w > max_size:
-            scale = max_size / max(h, w)
-            new_w, new_h = int(w * scale), int(h * scale)
-            rgb_image = cv2.resize(rgb_image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        # Изменяем размер, если max_size задан
+        if self.max_size is not None:
+            h, w = rgb_image.shape[:2]
+            if h > self.max_size or w > self.max_size:
+                scale = self.max_size / max(h, w)
+                new_w, new_h = int(w * scale), int(h * scale)
+                rgb_image = cv2.resize(rgb_image, (new_w, new_h), interpolation=cv2.INTER_AREA)
         
         img_tensor = (K.image_to_tensor(rgb_image).float() / 255.0)[None, ...].to(self.device)
         
@@ -441,7 +513,7 @@ class FeatureExtractorDISK:
     Advances in Neural Information Processing Systems, 33:14254–14265, 2020.
     """
     
-    def __init__(self, nfeatures=200000, kp_type="KP_CV", device="cpu"):
+    def __init__(self, nfeatures=200000, kp_type="KP_CV", device="cpu", max_size=None):
         if device == "cuda":
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
@@ -450,6 +522,11 @@ class FeatureExtractorDISK:
         self.disk = KF.DISK.from_pretrained("depth").to(self.device)
         self.num_features = nfeatures
         self.kp_type = kp_type
+        # max_size для DISK: 2500 (ограничение по ОЗУ при работе на GPU)
+        if max_size is None:
+            self.max_size = 2500
+        else:
+            self.max_size = max_size
 
     def extract_features(self, image):
         """
@@ -470,13 +547,13 @@ class FeatureExtractorDISK:
         else:
             rgb_image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
         
-        # Уменьшаем изображение до максимального размера 2500px
-        h, w = rgb_image.shape[:2]
-        max_size = 2500
-        if h > max_size or w > max_size:
-            scale = max_size / max(h, w)
-            new_w, new_h = int(w * scale), int(h * scale)
-            rgb_image = cv2.resize(rgb_image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        # Изменяем размер, если max_size задан
+        if self.max_size is not None:
+            h, w = rgb_image.shape[:2]
+            if h > self.max_size or w > self.max_size:
+                scale = self.max_size / max(h, w)
+                new_w, new_h = int(w * scale), int(h * scale)
+                rgb_image = cv2.resize(rgb_image, (new_w, new_h), interpolation=cv2.INTER_AREA)
         
         img_tensor = (K.image_to_tensor(rgb_image).float() / 255.0)[None, ...].to(self.device)
         

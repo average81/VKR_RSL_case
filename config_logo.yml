@@ -6,3 +6,4 @@ feature_extractor: KORNIA_SIFT # Доступные: SIFT, ORB, KAZE, AKAZE, KOR
 nfeatures: 1000
 kp_type: LAF    #KP_CV,LAF (тип используемых ключевых точек при сопоставлении)
 device: cuda #cuda,cpu
+max_size: null  # Максимальный размер по длинной стороне (None = без изменения, int = пикселей)

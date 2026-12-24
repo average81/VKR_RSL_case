@@ -14,12 +14,12 @@ quality_methods = {"BRISQUE": QualityProcessor_brisque}
 
 class DuplicatesProcessor:
     def __init__(self, feature_extractor="SIFT",nfeatures = 20000, matcher_type="BF", quality_method = "BRISQUE",
-                 kp_type = "KP_CV",device = "cpu", match_area_weight=False):
+                 kp_type = "KP_CV",device = "cpu", match_area_weight=False, max_size=None):
         if feature_extractor not in extractors:
             feature_extractor="SIFT"
-            self.feature_extractor = FeatureExtractorSIFT(nfeatures=nfeatures, kp_type = kp_type, device = device)
+            self.feature_extractor = FeatureExtractorSIFT(nfeatures=nfeatures, kp_type = kp_type, device = device, max_size=max_size)
         else:
-           self.feature_extractor = extractors[feature_extractor](nfeatures=nfeatures, kp_type = kp_type, device = device)
+           self.feature_extractor = extractors[feature_extractor](nfeatures=nfeatures, kp_type = kp_type, device = device, max_size=max_size)
         self.kp_type = kp_type
         self.device = device
         self.match_area_weight = match_area_weight

@@ -90,10 +90,11 @@ def main(input_folder, output_folder, logos_folder, config, save_metrics=False, 
     kp_type = config.get("kp_type", None)
     device = config.get("device", "cpu")
     quality_method = config.get("quality_method", "BRISQUE")
+    max_size = config.get("max_size", None)
     
     # Инициализация процессора дубликатов
     processor = DuplicatesProcessor(feature_extractor=feature_extractor, nfeatures=nfeatures, matcher_type=matcher_type,
-                                    quality_method=quality_method,kp_type=kp_type, device=device)
+                                    quality_method=quality_method,kp_type=kp_type, device=device, max_size=max_size)
     logging.info(f"Using {matcher_type} matcher and {feature_extractor} extractor with nfeatures={nfeatures}, "
                 f"kp_type={kp_type} and device={processor.feature_extractor.device}.")
     # Словарь для хранения счётчиков по каждой папке

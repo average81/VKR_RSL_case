@@ -1,10 +1,11 @@
 db_path: processed_images.db
 duplicate_threshold: 0.7
 match_threshold: 0.75
-matcher: FGINN  # Доступные: BF, FLANN, SM, SMADALAM, FGINN
-feature_extractor: DISK # Доступные: SIFT, ORB, KAZE, AKAZE, KORNIA_SIFT, DISK, ALIKE
+matcher: SM  # Доступные: BF, FLANN, SM, SMADALAM, FGINN
+feature_extractor: SIFT # Доступные: SIFT, ORB, KAZE, AKAZE, KORNIA_SIFT, DISK, ALIKE
 quality_method: BRISQUE #BRISQUE
-nfeatures: 10000    #Ограничение числа извлекаемых признаков
+nfeatures: 50000    #Ограничение числа извлекаемых признаков
 kp_type: KP_CV    #KP_CV,LAF (тип используемых ключевых точек при сопоставлении)
 device: cuda #cuda,cpu
 match_area_weight: heatmap  # false/None - без поправки, "area" - по площади bounding box, "heatmap" - по пространственному распределению (CV)
+max_size: 2000  # Максимальный размер по длинной стороне (None = без изменения, int = пикселей). Для DISK по умолчанию 2500, для ALIKE 1100 (GPU)/2000 (CPU), для остальных None

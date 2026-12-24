@@ -148,7 +148,11 @@ if __name__ == "__main__":
         match_area_weight = config["match_area_weight"]
     else:
         match_area_weight = False
-    Dprocessor = DuplicatesProcessor(extractor, nfeatures, matcher, quality_method, kp_type, device, match_area_weight)
+    if "max_size" in config.keys():
+        max_size = config["max_size"]
+    else:
+        max_size = None
+    Dprocessor = DuplicatesProcessor(extractor, nfeatures, matcher, quality_method, kp_type, device, match_area_weight, max_size)
     logger.info(f"Using {matcher} matcher and {extractor} extractor with nfeatures={nfeatures}, kp_type={kp_type} and device={Dprocessor.feature_extractor.device}.")
     logger.info(f"Using {quality_method} quality method and match_threshold={config['match_threshold']}.")
     duplicate_series_name = ''

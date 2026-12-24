@@ -117,7 +117,7 @@ ROC AUC кривые алгоритмов при match_threshold = 0.95 без �
 | AKAZE+FLANN | 0.95            | 10                                       | 0.0338            | 0.7662         | 0.9788               | 0.8551                | 0.6941             | 0.8364 |
 | AКAZE+SM    | 0.95            | 8                                        | 0.0275            | 0.8023         | 0.9800               | 0.7931                | 0.8118             | 0.8367 |
 
-ROC AUC кривые алгоритмов при match_threshold = 0.75 без предварительной обработки изображений:  
+ROC AUC кривые алгоритмов при match_threshold = 0.75 с предварительной обработкой изображений:  
 Рисунок 25 - Кривая ROC AUC алгоритма SIFT+BF  
 ![](logos_rocauc_sift+bf_pp.png)  
 Рисунок 26 - Кривая ROC AUC алгоритма SIFT+FLANN  
@@ -142,7 +142,7 @@ ROC AUC кривые алгоритмов при match_threshold = 0.75 без �
 ![](logos_rocauc_akaze+flann_pp.png)  
 Рисунок 36 - Кривая ROC AUC алгоритма AКAZE+SM  
 ![](logos_rocauc_akaze+sm_pp.png)  
-ROC AUC кривые алгоритмов при match_threshold = 0.95 без предварительной обработки изображений:  
+ROC AUC кривые алгоритмов при match_threshold = 0.95 с предварительной обработкой изображений:  
 Рисунок 37 - Кривая ROC AUC алгоритма SIFT+BF  
 ![]()  
 Рисунок 38 - Кривая ROC AUC алгоритма SIFT+FLANN  
